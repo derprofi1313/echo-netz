@@ -1,0 +1,8 @@
+[Unit]
+Description=ECHO-Netz Update von GitHub
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=ECHO_DATA=@DATA@
+ExecStart=@APP@/update.sh

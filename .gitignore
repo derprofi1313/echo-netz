@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+bin/
+VERSION
+data/
+*.mp4
+*.m4a
+*.ts
+*.npy
+*.pt
+*.safetensors

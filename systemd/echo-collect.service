@@ -1,0 +1,12 @@
+[Unit]
+Description=ECHO-Netz Datensammler (Twitch-VODs, Chat, Clips)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=ECHO_DATA=@DATA@
+ExecStart=@APP@/run.sh collect
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=200%
+TimeoutStartSec=12h

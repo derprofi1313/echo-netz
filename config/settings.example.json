@@ -2,5 +2,8 @@
   "_hinweis": "Wird beim ersten Start nach ~/echo-netz-data/settings.json kopiert. Die Erlaubnis-Liste steht in config/allowlist.json im Repo (zentral gepflegt).",
   "min_free_gb": 60,
   "video_format": "360p30/360p/480p30/480p/worst",
-  "chat_workers": 4
+  "chat_workers": 4,
+  "_bandbreite": "Video-Download tagsüber max. 3 MB/s (Zocken bleibt flüssig), nachts 1-9 Uhr ohne Limit. \"\" = kein Limit.",
+  "rate_day": "3M",
+  "rate_night": ""
 }

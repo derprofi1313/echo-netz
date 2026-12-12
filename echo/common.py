@@ -6,7 +6,8 @@ import shutil
 APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.environ.get("ECHO_DATA") or os.path.expanduser("~/echo-netz-data")
 DEFAULTS = {"min_free_gb": 60, "vods_limit": 100, "max_vod_age_days": 58,
-            "video_format": "360p30/360p/480p30/480p/worst", "chat_workers": 4}
+            "video_format": "360p30/360p/480p30/480p/worst", "chat_workers": 4,
+            "rate_day": "3M", "rate_night": "", "night_start": 1, "night_end": 9}
 
 
 def read(path, default=None):

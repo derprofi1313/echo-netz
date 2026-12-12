@@ -136,6 +136,12 @@ def collect_video(vod, d, fmt):
            "--progress-template", "download:%(progress._percent_str)s|%(progress._total_bytes_estimate_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
            "--concurrent-fragments", "4", "--retries", "10", "--fragment-retries", "10",
            "-o", os.path.join(d, "video.%(ext)s"), f"https://www.twitch.tv/videos/{vod['id']}"]
+    st = settings()
+    night = st["night_start"] <= time.localtime().tm_hour < st["night_end"]
+    rate = st["rate_night"] if night else st["rate_day"]
+    if rate:
+        cmd[3:3] = ["--limit-rate", str(rate)]
+        log(f"  Bandbreite begrenzt auf {rate}/s ({'nachts' if night else 'tagsüber'})")
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
     last_pct, last_t, tail = -10.0, 0.0, []
     for line in p.stdout:

@@ -1,24 +1,58 @@
 import os
+import sys
+import time
 
-from echo.common import APP, DATA, allowlist, free_gb, read
+from echo.common import APP, DATA, allowlist, bar, free_gb, read
+
+
+def summary():
+    st = read(os.path.join(DATA, "status.json"), {}) or {}
+    lv = read(os.path.join(DATA, "live.json"), {}) or {}
+    vdir = os.path.join(DATA, "vods")
+    vods = sorted(os.listdir(vdir)) if os.path.isdir(vdir) else []
+    size = full = chat = clips = 0
+    for v in vods:
+        files = os.listdir(os.path.join(vdir, v))
+        has_vid = any(f.startswith("video.") and not f.endswith((".part", ".ytdl")) for f in files)
+        chat += "chat.jsonl.gz" in files
+        full += has_vid and "chat.jsonl.gz" in files
+        c = read(os.path.join(vdir, v, "clips.json"), {}) or {}
+        clips += len(c.get("clips", []))
+        for f in files:
+            try:
+                size += os.path.getsize(os.path.join(vdir, v, f))
+            except OSError:
+                pass
+    a = allowlist()
+    ver = open(os.path.join(APP, "VERSION")).read().strip()[:7] if os.path.exists(os.path.join(APP, "VERSION")) else "?"
+    out = [f"\033[1;35mECHO-Netz\033[0m {ver} · {time.strftime('%H:%M:%S')}",
+           f"Erlaubt:  {', '.join(a['streamers']) or '–'}   TikTok: {', '.join(a['tiktok_accounts']) or '–'}",
+           f"Daten:    {len(vods)} VODs · {full} komplett · {chat} mit Chat · {clips} Zuschauer-Clips · {size / 1e9:.1f} GB · {free_gb():.0f} GB frei",
+           ""]
+    if lv.get("phase") and lv.get("phase") != "idle":
+        names = {"chat": "Chat-Replay", "video": "Video-Download", "clips": "Zuschauer-Clips", "liste": "VOD-Liste", "tiktok": "TikTok"}
+        out.append(f"\033[1mJetzt:\033[0m    {names.get(lv['phase'], lv['phase'])} – {str(lv.get('title', ''))[:60]}")
+        if lv.get("percent") is not None:
+            out.append(f"          {bar(lv['percent'] / 100)}")
+        if lv.get("detail"):
+            out.append(f"          {lv['detail']}")
+    else:
+        out.append(f"\033[1mJetzt:\033[0m    wartet auf den nächsten Lauf (letzter: {st.get('finished') or st.get('last_run') or 'noch keiner'})")
+    if st.get("errors"):
+        out.append("")
+        out.append(f"Fehler im letzten Lauf ({len(st['errors'])}):")
+        out += [f"  - {e}" for e in st["errors"][:5]]
+    return "\n".join(out)
 
 
 def run():
-    st = read(os.path.join(DATA, "status.json"), {}) or {}
-    vdir = os.path.join(DATA, "vods")
-    vods = sorted(os.listdir(vdir)) if os.path.isdir(vdir) else []
-    size = 0
-    full = 0
-    for v in vods:
-        files = os.listdir(os.path.join(vdir, v))
-        full += any(f.startswith("video.") for f in files) and "chat.jsonl.gz" in files
-        for f in files:
-            size += os.path.getsize(os.path.join(vdir, v, f))
-    a = allowlist()
-    ver = (open(os.path.join(APP, "VERSION")).read().strip()[:7] if os.path.exists(os.path.join(APP, "VERSION")) else "?")
-    print(f"ECHO-Netz {ver} · Daten in {DATA}")
-    print(f"  Erlaubt: {', '.join(a['streamers']) or '–'} | TikTok: {', '.join(a['tiktok_accounts']) or '–'}")
-    print(f"  VODs: {len(vods)} ({full} komplett mit Video + Chat), {size / 1e9:.1f} GB, {free_gb():.0f} GB frei")
-    print(f"  Letzter Lauf: {st.get('last_run', 'noch keiner')}  Fehler: {len(st.get('errors', []))}")
-    for e in st.get("errors", [])[:5]:
-        print(f"    - {e}")
+    if "--watch" in sys.argv:
+        try:
+            while True:
+                sys.stdout.write("\033[2J\033[H" + summary() + "\n\n(Strg+C beendet die Anzeige · Log: run.sh live)\n")
+                sys.stdout.flush()
+                time.sleep(2)
+        except KeyboardInterrupt:
+            print()
+        return
+    print(summary())

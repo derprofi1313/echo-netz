@@ -46,5 +46,37 @@ def now():
     return dt.datetime.now().isoformat(timespec="seconds")
 
 
+LOG_FILE = os.path.join(DATA, "logs", "echo.log")
+
+
 def log(msg):
-    print(f"[{dt.datetime.now():%H:%M:%S}] {msg}", flush=True)
+    """Live-Ausgabe: Terminal/Journal + logs/echo.log (für run.sh live)."""
+    line = f"[{dt.datetime.now():%H:%M:%S}] {msg}"
+    print(line, flush=True)
+    try:
+        os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
+        if os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > 20_000_000:
+            os.replace(LOG_FILE, LOG_FILE + ".1")
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
+
+
+def live(**fields):
+    """Aktueller Arbeitsschritt für run.sh watch (live.json). live() ohne Felder = Leerlauf."""
+    path = os.path.join(DATA, "live.json")
+    if not fields:
+        write(path, {"phase": "idle", "since": now()})
+        return
+    cur = read(path, {}) or {}
+    if fields.get("phase") and fields.get("phase") != cur.get("phase"):
+        cur = {"since": now()}
+    cur.update(fields, updated=now())
+    write(path, cur)
+
+
+def bar(frac, width=28):
+    frac = max(0.0, min(1.0, float(frac or 0)))
+    n = int(round(frac * width))
+    return "█" * n + "░" * (width - n) + f" {frac * 100:5.1f} %"

@@ -14,8 +14,8 @@ def summary():
     for v in vods:
         files = os.listdir(os.path.join(vdir, v))
         has_vid = any(f.startswith("video.") and not f.endswith((".part", ".ytdl")) for f in files)
-        chat += "chat.jsonl.gz" in files
-        full += has_vid and "chat.jsonl.gz" in files
+        chat += "chat_meta.json" in files
+        full += has_vid and "chat_meta.json" in files
         c = read(os.path.join(vdir, v, "clips.json"), {}) or {}
         clips += len(c.get("clips", []))
         for f in files:

@@ -1,11 +1,13 @@
 """Datensammler: für Kanäle MIT Erlaubnis neue VODs (360p), komplettes Chat-Replay, Zuschauer-Clips
 und TikTok-Post-Zahlen erlaubter Clip-Konten. Läuft per Timer alle 3 h, macht dort weiter, wo er war.
 Live: run.sh live (Log) und run.sh watch (Fortschritt)."""
-import fcntl
+
 import gzip
+import hashlib
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -35,41 +37,63 @@ class ChatProgress:
         live(phase="chat", vod=self.vod["id"], title=self.vod["title"], percent=round(frac * 100, 1), detail=txt)
 
 
-def chat_range(vod_id, a, b, worker, prog):
-    msgs, seen, off, empty = [], set(), a, 0
-    while off < b:
+CHAT_VERSION = 2
+
+
+def _salt():
+    path = os.path.join(DATA, ".salt")
+    if not os.path.exists(path):
+        with open(path, "w") as f:
+            f.write(secrets.token_hex(16))
+        os.chmod(path, 0o600)
+    return open(path).read().strip()
+
+
+def chat_range(vod_id, a, b, worker, prog, saturated):
+    """Lückenlos: nächste Abfrage ab der letzten Sekunde der Seite (Duplikate per id raus).
+    Liegt eine ganze Seite in derselben Sekunde (Chat-Explosion), wird die Sekunde als gesättigt markiert."""
+    msgs, seen, o, empty = [], set(), int(a), 0
+    while o < b:
         try:
-            page = twitch.chat_page(vod_id, off)
+            page = twitch.chat_page(vod_id, o)
         except Exception as e:
-            log(f"  Chat @{int(off)} s: {e} – weiter")
+            log(f"  Chat @{o} s: {e} – weiter")
             time.sleep(5)
-            off += 5
+            o += 2
             continue
-        new = [m for m in page if m["id"] not in seen]
-        for m in new:
-            seen.add(m["id"])
-        got = [m for m in new if a <= m["t"] < b]
-        msgs += got
-        if not page or not new:
+        if not page:
             empty += 1
-            off += 10 if empty < 3 else 30
+            o += 10 if empty < 3 else 30
+            prog.add(worker, min(o, b) - a, 0)
+            continue
+        empty = 0
+        got = []
+        for m in page:
+            if m["id"] not in seen and a <= m["t"] < b:
+                seen.add(m["id"])
+                got.append(m)
+        msgs += got
+        last = int(max(m["t"] for m in page))
+        if last <= o:
+            saturated.add(o)
+            o += 1
         else:
-            empty = 0
-            last = max(m["t"] for m in page)
-            off = last + 0.5 if last >= off + 0.5 else off + 1
-        prog.add(worker, min(off, b) - a, len(got))
+            o = last
+        prog.add(worker, min(o, b) - a, len(got))
         time.sleep(0.05)
     return msgs
 
 
 def collect_chat(vod, d, workers):
     out = os.path.join(d, "chat.jsonl.gz")
-    if os.path.exists(out):
+    meta_path = os.path.join(d, "chat_meta.json")
+    if os.path.exists(out) and (read(meta_path, {}) or {}).get("version") == CHAT_VERSION:
         return
     L, n = float(vod["length"]), max(1, int(workers))
     parts = [(i * L / n, (i + 1) * L / n) for i in range(n)]
     log(f"  Chat-Replay: {int(L // 60)} min Stream, {n} parallel")
     prog = ChatProgress(L, vod)
+    saturated = set()
     stop = threading.Event()
 
     def reporter():
@@ -78,15 +102,27 @@ def collect_chat(vod, d, workers):
     threading.Thread(target=reporter, daemon=True).start()
     try:
         with ThreadPoolExecutor(n) as pool:
-            res = list(pool.map(lambda k: chat_range(vod["id"], *parts[k], k, prog), range(n)))
+            res = list(pool.map(lambda k: chat_range(vod["id"], *parts[k], k, prog, saturated), range(n)))
     finally:
         stop.set()
     msgs = sorted({m["id"]: m for r in res for m in r}.values(), key=lambda m: m["t"])
+    salt = _salt()
+    users = set()
     with gzip.open(out + ".tmp", "wt", encoding="utf-8") as f:
         for m in msgs:
-            f.write(json.dumps({"t": m["t"], "text": m["text"], "emotes": m["emotes"]}, ensure_ascii=False) + "\n")
+            u = hashlib.sha256((salt + (m["uid"] or "")).encode()).hexdigest()[:12] if m["uid"] else None
+            users.add(u)
+            row = {"t": m["t"], "u": u, "txt": m["text"]}
+            if m["emotes"]:
+                row["em"] = m["emotes"]
+            if m["badges"]:
+                row["b"] = m["badges"]
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
     os.replace(out + ".tmp", out)
-    log(f"  ✔ Chat fertig: {len(msgs):,} Nachrichten in {(time.time() - prog.t0) / 60:.1f} min".replace(",", "."))
+    write(meta_path, {"version": CHAT_VERSION, "messages": len(msgs), "chatters": len(users - {None}),
+                      "saturated": sorted(saturated), "fetched": now()})
+    log(f"  ✔ Chat fertig: {len(msgs):,} Nachrichten, {len(users):,} Chatter, {len(saturated)} volle Sekunden, "
+        f"{(time.time() - prog.t0) / 60:.1f} min".replace(",", "."))
 
 
 PCT = re.compile(r"([\d.]+)%")
@@ -139,6 +175,7 @@ def collect_tiktok(acc):
 
 
 def run():
+    import fcntl  # nur Linux
     os.makedirs(DATA, exist_ok=True)
     lock = open(os.path.join(DATA, ".collect.lock"), "w")
     try:
@@ -155,12 +192,14 @@ def run():
     for login in allow["streamers"]:
         live(phase="liste", title=login, percent=None, detail="VODs abfragen")
         try:
-            vods = twitch.channel_vods(login, st["vods_per_channel"])
+            vods = twitch.channel_vods(login, st["vods_limit"])
+            top = twitch.channel_clips(login)
         except Exception as e:
             status["errors"].append(f"{login}: {e}")
             log(f"{login}: {e}")
             continue
         vods = [v for v in vods if (time.time() - v["created"]) / 86400 <= st["max_vod_age_days"]]
+        vods.sort(key=lambda v: v["created"])   # älteste zuerst: die laufen zuerst ab
         log(f"── {login}: {len(vods)} VODs ──")
         for k, vod in enumerate(vods, start=1):
             age = (time.time() - vod["created"]) / 86400
@@ -169,16 +208,23 @@ def run():
             fresh = not os.path.exists(os.path.join(d, "meta.json"))
             write(os.path.join(d, "meta.json"), {**vod, "updated": now()})
             have = os.listdir(d)
-            if "chat.jsonl.gz" in have and any(f.startswith("video.") and not f.endswith((".part", ".ytdl")) for f in have) and age >= 14:
+            chat_ok = (read(os.path.join(d, "chat_meta.json"), {}) or {}).get("version") == CHAT_VERSION
+            if chat_ok and any(f.startswith("video.") and not f.endswith((".part", ".ytdl")) for f in have) and age >= 21:
                 continue
             try:
                 log(f"[{k}/{len(vods)}] VOD {vod['id']} „{vod['title'][:60]}“ · {vod['length'] // 3600}h{vod['length'] % 3600 // 60:02d} · vor {age:.0f} Tagen")
-                if age < 14 or not os.path.exists(os.path.join(d, "clips.json")):
+                if age < 21 or not os.path.exists(os.path.join(d, "clips.json")):
                     live(phase="clips", vod=vod["id"], title=vod["title"], percent=None, detail="Zuschauer-Clips")
-                    clips = twitch.community_clips(login, vod["id"])
-                    write(os.path.join(d, "clips.json"), {"fetched": now(), "clips": clips})
-                    top = max((c["views"] for c in clips), default=0)
-                    log(f"  ✔ {len(clips)} Zuschauer-Clips (meistgesehen: {top:,} Aufrufe)".replace(",", "."))
+                    clips = twitch.vod_clips(vod["id"], top.get(vod["id"], []))
+                    prev = read(os.path.join(d, "clips.json"), {}) or {}
+                    known = {c["slug"]: c for c in prev.get("clips", [])}
+                    known.update({c["slug"]: c for c in clips})          # Clips sammeln sich über die Läufe an
+                    hist = prev.get("views_history", [])
+                    hist.append({"t": now(), "views": {c["slug"]: c["views"] for c in clips}})
+                    write(os.path.join(d, "clips.json"), {"fetched": now(), "clips": sorted(known.values(), key=lambda c: c["t"]),
+                                                          "views_history": hist[-60:]})
+                    best = max((c["views"] for c in clips), default=0)
+                    log(f"  ✔ {len(known)} Zuschauer-Clips (meistgesehen: {best:,} Aufrufe)".replace(",", "."))
                 if age < 0.25:
                     log("  Stream läuft evtl. noch – Chat und Video beim nächsten Lauf")
                     continue

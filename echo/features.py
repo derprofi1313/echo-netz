@@ -110,16 +110,25 @@ def run_audio(audio, T, tick, say):
     centers = np.arange(1, T + 1, 2)
     emb = np.zeros((len(centers), m.config.hidden_size), np.float16)
     prob = np.zeros((len(centers), len(idx)), np.float16)
-    B = 48
+    B, i, k = 48, 0, 0
     with torch.inference_mode():
-        for i in range(0, len(centers), B):
+        while i < len(centers):
             cs = centers[i:i + B]
             starts = np.clip(cs * 100 - 512, 0, F - 1024)
-            x = torch.stack([fb[s:s + 1024] for s in starts])
-            out = m(input_values=x, output_hidden_states=True)
-            emb[i:i + len(cs)] = out.hidden_states[-1][:, 2:].float().mean(1).cpu().numpy()
-            prob[i:i + len(cs)] = torch.sigmoid(out.logits[:, idx].float()).cpu().numpy()
-            if (i // B) % 25 == 0:
+            oom = False
+            try:
+                x = torch.stack([fb[s:s + 1024] for s in starts])
+                out = m(input_values=x, output_hidden_states=True)
+                emb[i:i + len(cs)] = out.hidden_states[-1][:, 2:].float().mean(1).cpu().numpy()
+                prob[i:i + len(cs)] = torch.sigmoid(out.logits[:, idx].float()).cpu().numpy()
+            except torch.cuda.OutOfMemoryError:
+                oom = True
+            if oom:
+                x = out = None
+                B = _smaller(B, "AST")
+                continue
+            i, k = i + len(cs), k + 1
+            if k % 25 == 0:
                 tick()
                 say(i / len(centers))
     del m, fb
@@ -129,26 +138,60 @@ def run_audio(audio, T, tick, say):
 
 
 # ---------------------------------------------------------------- Sprache
+def _smaller(bs, what):
+    """Grafikspeicher voll: aufräumen und mit halber Batchgröße weitermachen."""
+    _free()
+    if bs <= 1:
+        raise RuntimeError(f"{what}: Grafikspeicher reicht auch mit Batch 1 nicht")
+    log(f"  Grafikspeicher knapp – {what} jetzt mit Batch {bs // 2}")
+    return bs // 2
+
+
+def _spread(text, s, e):
+    """Wörter eines Satzes gleichmäßig (nach Zeichenlänge) über seine Dauer verteilen."""
+    ws = text.split()
+    if not ws:
+        return []
+    if e is None or e <= s:
+        e = s + 0.35 * len(ws)
+    tot, acc, out = sum(len(w) + 1 for w in ws), 0, []
+    for w in ws:
+        a = s + (e - s) * acc / tot
+        acc += len(w) + 1
+        out.append((w, a, s + (e - s) * acc / tot))
+    return out
+
+
 def transcribe(audio, tick, say):
+    """Whisper mit Satz-Zeitstempeln. (Wort-Zeitstempel brauchen alle Encoder-Attentions: >40 GB bei Batch 16.)"""
     import torch
     from transformers import pipeline
     asr = pipeline("automatic-speech-recognition", model=ASR_ID, torch_dtype=torch.float16, device="cuda:0")
-    words, CH = [], SR * 600
+    words, CH, bs, k = [], SR * 600, 16, 0
     n = max(1, (len(audio) + CH - 1) // CH)
-    for k in range(n):
+    while k < n:
         tick()
         say(k / n)
         seg = np.array(audio[k * CH:(k + 1) * CH], np.float32)
         if len(seg) < SR or float(np.sqrt(np.mean(seg[::50] ** 2))) < 1e-4:
+            k += 1
             continue
-        out = asr({"raw": seg, "sampling_rate": SR}, chunk_length_s=30, batch_size=16, return_timestamps="word",
-                  generate_kwargs={"language": "german", "task": "transcribe"})
+        oom = False
+        try:
+            out = asr({"raw": seg, "sampling_rate": SR}, chunk_length_s=30, batch_size=bs, return_timestamps=True,
+                      generate_kwargs={"language": "german", "task": "transcribe"})
+        except torch.cuda.OutOfMemoryError:
+            oom = True
+        if oom:
+            bs = _smaller(bs, "Whisper")
+            continue
         for c in out.get("chunks") or []:
             s, e = c.get("timestamp") or (None, None)
             if s is None:
                 continue
-            e = e if e is not None else s + 0.3
-            words.append({"w": c["text"].strip(), "s": round(s + k * 600, 2), "e": round(e + k * 600, 2)})
+            for w, a, b in _spread(c.get("text") or "", s, e):
+                words.append({"w": w, "s": round(a + k * 600, 2), "e": round(b + k * 600, 2)})
+        k += 1
     del asr
     _free()
     return words
@@ -260,7 +303,7 @@ def extract(d, tick, label=""):
     p_tr = os.path.join(d, "transcript.json")
     if not os.path.exists(p_tr):
         words = transcribe(audio, tick, stage("Transkript (Whisper)"))
-        write(p_tr, {"model": ASR_ID, "words": words, "created": now()})
+        write(p_tr, {"model": ASR_ID, "timestamps": "satz", "words": words, "created": now()})
         log(f"  ✔ Transkript: {len(words)} Wörter ({time.time() - t0:.0f} s)")
     del audio
     gc.collect()

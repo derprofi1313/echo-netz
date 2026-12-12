@@ -128,6 +128,13 @@ def collect_chat(vod, d, workers):
 PCT = re.compile(r"([\d.]+)%")
 
 
+def _rate_bytes(rate):
+    m = re.fullmatch(r"\s*([\d.]+)\s*([KMG]?)i?B?\s*", str(rate), re.I)
+    if not m:
+        return 3 * 2 ** 20
+    return int(float(m.group(1)) * 1024 ** "_KMG".index((m.group(2) or "_").upper()))
+
+
 def collect_video(vod, d, fmt):
     if any(f.startswith("video.") and not f.endswith((".part", ".ytdl")) for f in os.listdir(d)):
         return
@@ -140,7 +147,8 @@ def collect_video(vod, d, fmt):
     night = st["night_start"] <= time.localtime().tm_hour < st["night_end"]
     rate = st["rate_night"] if night else st["rate_day"]
     if rate:
-        cmd[3:3] = ["--limit-rate", str(rate)]
+        # yt-dlp begrenzt pro Fragment-Thread -> Gesamtgrenze durch die 4 Threads teilen
+        cmd[3:3] = ["--limit-rate", str(max(65536, _rate_bytes(rate) // 4))]
         log(f"  Bandbreite begrenzt auf {rate}/s ({'nachts' if night else 'tagsüber'})")
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
     last_pct, last_t, tail = -10.0, 0.0, []

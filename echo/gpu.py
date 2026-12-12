@@ -12,7 +12,7 @@ from echo import labels as L
 from echo import train as TR
 from echo.common import DATA, live, log, now, read, vod_dirs, video_file, write
 
-ERR = "feature_errors.json"
+ERR = "feature_errors_v2.json"   # v2: Fehlversuche aus dem Whisper-Speicherfehler zählen nicht mehr
 
 
 def _stop(*_):
@@ -61,6 +61,7 @@ def run():
                 write(os.path.join(DATA, ERR), errs)
                 log(f"  ✘ Merkmale {os.path.basename(d)}: {e}")
                 log("    " + traceback.format_exc().strip().splitlines()[-1][:300])
+            F._free()   # erst nach dem except: dann hält kein Traceback mehr GPU-Tensoren fest
         n = L.update_all()
         if n:
             log(f"Labels: {n} Streams aktualisiert, {len(D.ready_dirs())} bereit fürs Training")

@@ -14,7 +14,7 @@ APP="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$HOME/.config/echo-netz/env" ] && . "$HOME/.config/echo-netz/env"
 export PATH="$APP/bin:$HOME/.local/bin:$PATH"
 export ECHO_DATA="${ECHO_DATA:-$HOME/echo-netz-data}"
-export PYTHONUNBUFFERED=1 TOKENIZERS_PARALLELISM=false HF_HUB_DISABLE_TELEMETRY=1
+export PYTHONUNBUFFERED=1 TOKENIZERS_PARALLELISM=false HF_HUB_DISABLE_TELEMETRY=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 LOG="$ECHO_DATA/logs/echo.log"
 cd "$APP"
 case "${1:-status}" in

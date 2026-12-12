@@ -1,0 +1,13 @@
+[Unit]
+Description=ECHO-Netz GPU-Arbeit (Merkmale, Training) – pausiert beim Spielen
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=ECHO_DATA=@DATA@
+ExecStart=@APP@/run.sh gpu
+Nice=10
+IOSchedulingClass=idle
+CPUQuota=400%
+TimeoutStartSec=infinity
+TimeoutStopSec=120

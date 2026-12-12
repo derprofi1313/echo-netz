@@ -1,0 +1,10 @@
+[Unit]
+Description=ECHO-Netz Spiele-Wächter alle 30 s
+
+[Timer]
+OnActiveSec=1min
+OnUnitActiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

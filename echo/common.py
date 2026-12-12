@@ -7,7 +7,9 @@ APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.environ.get("ECHO_DATA") or os.path.expanduser("~/echo-netz-data")
 DEFAULTS = {"min_free_gb": 60, "vods_limit": 100, "max_vod_age_days": 58,
             "video_format": "360p30/360p/480p30/480p/worst", "chat_workers": 4,
-            "rate_day": "3M", "rate_night": "", "night_start": 1, "night_end": 9}
+            "rate_day": "3M", "rate_night": "", "night_start": 1, "night_end": 9,
+            "gpu_mode": "idle", "busy_vram_gb": 3, "min_streams_train": 20, "retrain_new_streams": 5,
+            "retrain_days": 7, "keep_video_after_features": True}
 
 
 def read(path, default=None):
@@ -65,9 +67,9 @@ def log(msg):
         pass
 
 
-def live(**fields):
-    """Aktueller Arbeitsschritt für run.sh watch (live.json). live() ohne Felder = Leerlauf."""
-    path = os.path.join(DATA, "live.json")
+def live(who="collect", **fields):
+    """Aktueller Arbeitsschritt für run.sh watch (live_<who>.json). live(who) ohne Felder = Leerlauf."""
+    path = os.path.join(DATA, f"live_{who}.json")
     if not fields:
         write(path, {"phase": "idle", "since": now()})
         return
@@ -76,6 +78,19 @@ def live(**fields):
         cur = {"since": now()}
     cur.update(fields, updated=now())
     write(path, cur)
+
+
+def vod_dirs():
+    vdir = os.path.join(DATA, "vods")
+    return sorted(os.path.join(vdir, v) for v in os.listdir(vdir)) if os.path.isdir(vdir) else []
+
+
+def video_file(d):
+    """Fertig geladenes Video (keine yt-dlp-Teildateien)."""
+    for f in sorted(os.listdir(d)):
+        if f.startswith("video.") and ".part" not in f and not f.endswith((".ytdl", ".tmp")):
+            return os.path.join(d, f)
+    return None
 
 
 def bar(frac, width=28):

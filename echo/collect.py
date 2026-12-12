@@ -15,7 +15,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from echo import twitch
-from echo.common import DATA, allowlist, bar, free_gb, live, log, now, read, settings, write
+from echo.common import DATA, allowlist, bar, free_gb, live, log, now, read, settings, video_file, vod_dirs, write
 
 
 class ChatProgress:
@@ -163,6 +163,20 @@ def collect_video(vod, d, fmt):
     log("  ✔ Video fertig")
 
 
+def make_room(target_gb):
+    """Platz schaffen: Videos löschen, deren Merkmale fertig sind (älteste zuerst). Ton, Chat, Merkmale bleiben."""
+    from echo import features as F
+    done = [d for d in vod_dirs() if F.is_done(d) and video_file(d)]
+    done.sort(key=lambda d: (read(os.path.join(d, "meta.json"), {}) or {}).get("created", 0))
+    for d in done:
+        if free_gb() >= target_gb:
+            break
+        v = video_file(d)
+        gb = os.path.getsize(v) / 1e9
+        os.remove(v)
+        log(f"  Platz: Video {os.path.basename(d)} gelöscht ({gb:.1f} GB, Merkmale sind fertig)")
+
+
 def collect_tiktok(acc):
     d = os.path.join(DATA, "tiktok", acc)
     os.makedirs(d, exist_ok=True)
@@ -235,6 +249,8 @@ def run():
                     log("  Stream läuft evtl. noch – Chat und Video beim nächsten Lauf")
                     continue
                 collect_chat(vod, d, st["chat_workers"])
+                if free_gb() < st["min_free_gb"] + 20:
+                    make_room(st["min_free_gb"] + 20)
                 if free_gb() < st["min_free_gb"]:
                     status["errors"].append(f"Speicher fast voll ({free_gb():.0f} GB frei) – keine Videos mehr")
                     log("  ! " + status["errors"][-1])

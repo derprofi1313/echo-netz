@@ -1,0 +1,10 @@
+[Unit]
+Description=ECHO-Netz GPU-Arbeit alle 20 Minuten prüfen
+
+[Timer]
+OnActiveSec=3min
+OnUnitInactiveSec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

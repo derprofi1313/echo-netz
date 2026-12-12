@@ -1,0 +1,7 @@
+[Unit]
+Description=ECHO-Netz Spiele-Wächter (stoppt GPU-Arbeit sofort, wenn gespielt wird)
+
+[Service]
+Type=oneshot
+Environment=ECHO_DATA=@DATA@
+ExecStart=@APP@/run.sh guard

@@ -30,12 +30,17 @@ def run():
             line("GPU", False, f"PyTorch {torch.__version__} sieht keine CUDA-Grafikkarte (Treiber?)")
     except Exception as e:
         line("GPU", False, f"PyTorch-Fehler: {e}")
+    try:
+        import transformers
+        line("KI-Bibliotheken", True, f"transformers {transformers.__version__}")
+    except Exception as e:
+        line("KI-Bibliotheken", False, str(e)[:120])
     ff = shutil.which("ffmpeg")
     line("ffmpeg", bool(ff), subprocess.run([ff, "-version"], capture_output=True, text=True).stdout.split("\n")[0][:60] if ff else "fehlt")
     yt = subprocess.run([sys.executable, "-m", "yt_dlp", "--version"], capture_output=True, text=True).stdout.strip()
     line("yt-dlp", bool(yt), yt or "fehlt")
     gb = free_gb()
-    line("Speicher", gb > 60, f"{gb:.0f} GB frei in {DATA}")
+    line("Speicher", gb > 100, f"{gb:.0f} GB frei in {DATA}" + ("" if gb > 300 else " (empfohlen: 300+ GB)"))
     a = allowlist()
     line("Erlaubnis-Liste", True, f"{len(a['streamers'])} Streamer, {len(a['tiktok_accounts'])} TikTok-Konten")
     write(os.path.join(DATA, "doctor.json"), {"time": now(), "checks": rep})

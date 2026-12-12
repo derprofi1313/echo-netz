@@ -25,7 +25,24 @@ step "System prüfen"
 [ "$(uname -m)" = "x86_64" ] || warn "Getestet nur auf x86_64 ($(uname -m))."
 command -v curl >/dev/null || fail "curl fehlt – bitte einmal: sudo apt install curl"
 command -v tar >/dev/null || fail "tar fehlt."
-mkdir -p "$APP" "$DATA/logs" "$BIN" "$HOME/.local/bin"
+mkdir -p "$APP" "$BIN" "$HOME/.local/bin" "$HOME/.config/echo-netz"
+ENVF="$HOME/.config/echo-netz/env"
+if [ -z "${ECHO_DATA:-}" ] && [ -f "$ENVF" ]; then . "$ENVF"; DATA="$ECHO_DATA"; fi
+if [ -z "${ECHO_DATA:-}" ] && [ ! -d "$HOME/echo-netz-data/vods" ]; then
+  # Größte beschreibbare Linux-Partition (ext4/btrfs/xfs) nehmen, wenn sie deutlich mehr Platz hat als /home
+  HOME_FREE=$(df -P -BG "$HOME" | awk 'NR==2{gsub("G","",$4); print $4}')
+  BEST=""; BEST_FREE=$HOME_FREE
+  while read -r fs type size used avail pct mp; do
+    case "$type" in ext4|btrfs|xfs|f2fs) ;; *) continue ;; esac
+    case "$mp" in /|/boot*|/efi|/snap*|/var/snap*|/run*|/tmp) continue ;; esac
+    a=${avail%G}
+    if [ -w "$mp" ] && [ "$a" -gt $((BEST_FREE + 100)) ]; then BEST="$mp"; BEST_FREE=$a; fi
+  done < <(df -P -T -BG 2>/dev/null | tail -n +2)
+  [ -n "$BEST" ] && DATA="$BEST/echo-netz-data"
+fi
+mkdir -p "$DATA/logs"
+printf 'ECHO_DATA=%q\nexport ECHO_DATA\n' "$DATA" > "$ENVF"
+export ECHO_DATA="$DATA"
 ok "$(. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME" || uname -sr), $(nproc) Kerne, $(free -g | awk '/Mem:/{print $2}') GB RAM, $(df -BG --output=avail "$DATA" | tail -1 | tr -d ' ') frei"
 
 step "Code von github.com/$REPO holen"
@@ -61,7 +78,7 @@ if [ ! -x "$BIN/ffmpeg" ]; then
 fi
 ok "$("$BIN/ffmpeg" -version | head -1 | cut -c1-60)"
 
-step "Python + PyTorch für RTX 50xx (beim ersten Mal ~3 GB, die Balken zeigen den Fortschritt)"
+step "Python + PyTorch + KI-Bibliotheken für RTX 50xx (beim ersten Mal ~4 GB, die Balken zeigen den Fortschritt)"
 cd "$APP"
 "$UV" sync
 ok "Umgebung bereit"
@@ -74,7 +91,9 @@ else
   warn "Für das Training einmal: sudo ubuntu-drivers install  (danach neu starten)"
 fi
 [ -f "$DATA/settings.json" ] || cp "$APP/config/settings.example.json" "$DATA/settings.json"
-ok "Daten: $DATA"
+FREE=$(df -P -BG "$DATA" | awk 'NR==2{gsub("G","",$4); print $4}')
+ok "Daten: $DATA ($FREE GB frei)"
+[ "$FREE" -lt 300 ] && warn "Empfohlen sind 300+ GB. Bei wenig Platz löscht ECHO alte Videos automatisch, sobald ihre Merkmale fertig sind."
 
 step "Automatik einrichten"
 AUTO=0
@@ -82,9 +101,9 @@ if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/nu
   UNIT="$HOME/.config/systemd/user"; mkdir -p "$UNIT"
   for f in "$APP"/systemd/*; do sed "s#@APP@#$APP#g; s#@DATA@#$DATA#g" "$f" > "$UNIT/$(basename "$f")"; done
   systemctl --user daemon-reload
-  systemctl --user enable --now echo-collect.timer echo-update.timer >/dev/null
+  for t in "$APP"/systemd/*.timer; do systemctl --user enable --now "$(basename "$t")" >/dev/null; done
   loginctl enable-linger "$USER" >/dev/null 2>&1 || warn "Dienste laufen nur, solange du angemeldet bist (Dauerbetrieb: sudo loginctl enable-linger $USER)."
-  ok "Datensammler alle 3 h, Updates jede Stunde"
+  ok "Datensammler alle 3 h · GPU-Arbeit (pausiert beim Zocken) · Updates jede Stunde"
   AUTO=1
 else
   warn "systemd nicht verfügbar – Sammler von Hand starten: $APP/run.sh collect"
@@ -95,6 +114,7 @@ printf '\n\033[1;35m── Selbsttest ──\033[0m\n'
 trap - ERR
 printf '\n\033[1;32m✔ Fertig in %ss.\033[0m\n' "$(( $(date +%s) - T0 ))"
 printf '   Live-Ausgabe:  \033[1m%s/run.sh live\033[0m    Übersicht: \033[1m%s/run.sh watch\033[0m\n' "$APP" "$APP"
+printf '   Vor dem Zocken nichts nötig – ECHO pausiert die Grafikkarte automatisch. Manuell: \033[1m%s/run.sh pause 2h\033[0m\n' "$APP"
 if [ "$AUTO" = 1 ]; then
   systemctl --user start --no-block echo-collect.service
   if [ -z "${ECHO_NOLIVE:-}" ]; then
